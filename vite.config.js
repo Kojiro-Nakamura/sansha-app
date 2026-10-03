@@ -15,6 +15,7 @@ export default defineConfig({
         theme_color: '#f8fafc',
         background_color: '#f8fafc',
         display: 'standalone',
+        lang: 'ja',
         icons: [
           {
             src: 'favicon.svg',
