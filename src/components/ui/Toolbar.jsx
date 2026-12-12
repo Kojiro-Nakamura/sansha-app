@@ -1,7 +1,7 @@
 import React from 'react';
 import * as Icons from '../icons/Icons.jsx';
 
-export const Toolbar = ({ currentMode, setCurrentMode, onUndo, onRedo, canUndo, canRedo, onDelete, canDelete, onClearClick, onFitToView, onPrintClick, onExport, onImport, fileInputRef, cancelDraw }) => (
+export const Toolbar = ({ currentMode, setCurrentMode, onUndo, onRedo, canUndo, canRedo, onDelete, canDelete, onClearClick, onFitToView, onPrintClick, onExport, onImport, fileInputRef, cancelDraw, canInstall, onInstallClick }) => (
   <div className="w-16 bg-white border-r border-slate-200 flex flex-col items-center py-4 gap-2 z-10 shadow-sm shrink-0 overflow-y-auto">
     <button onClick={() => { setCurrentMode('select'); cancelDraw(); }} className={`p-2.5 rounded-xl transition-colors ${currentMode === 'select' ? 'bg-blue-100 text-blue-600' : 'text-slate-500 hover:bg-slate-100'}`} title="選択・移動・回転モード"><Icons.IconMousePointer2 size={24} /></button>
     <div className="h-px w-8 bg-slate-200 my-0.5"></div>
@@ -22,6 +22,11 @@ export const Toolbar = ({ currentMode, setCurrentMode, onUndo, onRedo, canUndo, 
     <button onClick={onExport} className="p-2.5 rounded-xl text-slate-500 hover:bg-slate-100 transition-colors" title="保存 (JSON)"><Icons.IconDownload size={24} /></button>
     <button onClick={() => fileInputRef.current?.click()} className="p-2.5 rounded-xl text-slate-500 hover:bg-slate-100 transition-colors" title="読み込み (JSON)"><Icons.IconUpload size={24} /></button>
     <input type="file" ref={fileInputRef} onChange={onImport} accept=".json" className="hidden" />
+    {canInstall && (
+      <>
+        <div className="h-px w-8 bg-slate-200 my-0.5"></div>
+        <button onClick={onInstallClick} className="p-2.5 rounded-xl text-blue-600 bg-blue-50 hover:bg-blue-100 transition-colors" title="アプリとしてインストール"><Icons.IconAppInstall size={24} /></button>
+      </>
+    )}
   </div>
 );
-

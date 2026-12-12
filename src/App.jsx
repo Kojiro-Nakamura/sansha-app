@@ -24,6 +24,7 @@ import { useHistory } from './hooks/useHistory.js';
 import { useCamera } from './hooks/useCamera.js';
 import { useFileIO } from './hooks/useFileIO.js';
 import { usePointerEvents } from './hooks/usePointerEvents.js';
+import { useInstallPrompt } from './hooks/useInstallPrompt.js';
 
 export default function App() {
   const [currentMode, setCurrentMode] = useState('polygon');
@@ -73,6 +74,7 @@ export default function App() {
   useEffect(() => { localStorage.setItem('sansha_draw_data', JSON.stringify({ nodes, edges, quads, lines, texts, faceTypes, faceDeductions, slopeTypes, fractionDigits, attributes })); }, [nodes, edges, quads, lines, texts, faceTypes, faceDeductions, slopeTypes, fractionDigits, attributes]);
 
   const { camera, setCamera, handleFitToView, handleWheel } = useCamera(svgRef, { x: 0, y: 0, zoom: 1 });
+  const { canInstall, handleInstallClick } = useInstallPrompt();
 
   const updateState = useCallback((newState) => {
     if (newState.nodes) setNodes(newState.nodes);
@@ -392,7 +394,7 @@ export default function App() {
 
   return (
     <div className="flex h-screen w-full bg-slate-100 font-sans text-slate-800 overflow-hidden select-none relative" onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
-      <Toolbar currentMode={currentMode} setCurrentMode={setCurrentMode} onUndo={undo} onRedo={redo} canUndo={historyStep > 0} canRedo={historyStep < history.length - 1} onDelete={() => executeDelete()} canDelete={selectedIds.size > 0} onClearClick={() => setClearModalOpen(true)} onFitToView={() => handleFitToView(nodes, lines, texts, edges, facesWithNumbers)} onPrintClick={() => setPrintModalOpen(true)} onExport={() => setExportModalOpen(true)} onImport={e => { handleFileLoad(e.target.files[0]); e.target.value = null; }} fileInputRef={fileInputRef} cancelDraw={cancelDraw} />
+      <Toolbar currentMode={currentMode} setCurrentMode={setCurrentMode} onUndo={undo} onRedo={redo} canUndo={historyStep > 0} canRedo={historyStep < history.length - 1} onDelete={() => executeDelete()} canDelete={selectedIds.size > 0} onClearClick={() => setClearModalOpen(true)} onFitToView={() => handleFitToView(nodes, lines, texts, edges, facesWithNumbers)} onPrintClick={() => setPrintModalOpen(true)} onExport={() => setExportModalOpen(true)} onImport={e => { handleFileLoad(e.target.files[0]); e.target.value = null; }} fileInputRef={fileInputRef} cancelDraw={cancelDraw} canInstall={canInstall} onInstallClick={handleInstallClick} />
       <div className="flex-1 relative bg-[url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNDAiIGhlaWdodD0iNDAiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PGNpcmNsZSBjeD0iMjAiIGN5PSIyMCIgcj0iMSIgZmlsbD0iI2QxZDVkYiIvPjwvc3ZnPg==')]">
         <svg ref={svgRef} className={`w-full h-full touch-none ${dragState.type === 'pan' ? 'cursor-grabbing' : 'cursor-crosshair'}`} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerUp} onPointerLeave={handlePointerUp} onWheel={handleWheel} onContextMenu={e => e.preventDefault()}>
           <g id="drawing-layer" transform={`translate(${camera.x}, ${camera.y}) scale(${camera.zoom})`}>
