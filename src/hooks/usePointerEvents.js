@@ -7,6 +7,7 @@ export function usePointerEvents({
   dragState, setDragState,
   nodes, setNodes,
   edges, setEdges,
+  quads, setQuads,
   lines, setLines,
   texts, setTexts,
   faces,
@@ -29,13 +30,14 @@ export function usePointerEvents({
     
     if (tryCloseModals(e, tType)) return;
 
+    if (currentMode === 'select' && tType === 'trapezoid_height') tType = 'face';
     if (tType === 'edge_text') tType = 'edge';
     const pt = Geometry.getLogicalPoint(e.clientX, e.clientY, camera, svgRef.current?.getBoundingClientRect());
 
     if (e.button === 2 || e.button === 1 || (e.shiftKey && !tId && currentMode !== 'select')) { 
       e.preventDefault();
       if (e.button === 2 && currentMode === 'select' && selectedIds.size > 0 && !tId && !isMoveHandle) { setSelectedIds(new Set()); return; }
-      if (e.button === 2 && (dragState.type?.startsWith('draw_line_') || dragState.type?.startsWith('draw_triangle'))) { abortCurrentOperation(); return; }
+      if (e.button === 2 && (dragState.type?.startsWith('draw_line_') || dragState.type?.startsWith('draw_triangle') || dragState.type?.startsWith('draw_rect') || dragState.type?.startsWith('draw_trap'))) { abortCurrentOperation(); return; }
       if (e.button === 2 && tId && tType !== 'drawing-layer') {
         setDragState({ ...Constants.initialDragState, isDragging: true, type: 'wait_for_pan_or_right_click', startX: e.clientX, startY: e.clientY, logicalStartX: pt.x, logicalStartY: pt.y, targetType: tType, targetId: tId, initCamera: { ...camera } });
         return;
@@ -101,6 +103,11 @@ export function usePointerEvents({
 
     if (dragState.type === 'draw_triangle_step1') return setDragState(prev => ({ ...prev, isDragging: true, type: 'draw_triangle_step1_end_down' }));
     if (dragState.type === 'draw_triangle_step2') return setDragState(prev => ({ ...prev, isDragging: true, type: 'draw_triangle_step2_end_down' }));
+    if (dragState.type === 'draw_rect_step1') return setDragState(prev => ({ ...prev, isDragging: true, type: 'draw_rect_step1_end_down' }));
+    if (dragState.type === 'draw_rect_step2') return setDragState(prev => ({ ...prev, isDragging: true, type: 'draw_rect_step2_end_down' }));
+    if (dragState.type === 'draw_trap_step1') return setDragState(prev => ({ ...prev, isDragging: true, type: 'draw_trap_step1_end_down' }));
+    if (dragState.type === 'draw_trap_step2') return setDragState(prev => ({ ...prev, isDragging: true, type: 'draw_trap_step2_end_down' }));
+    if (dragState.type === 'draw_trap_step3') return setDragState(prev => ({ ...prev, isDragging: true, type: 'draw_trap_step3_end_down' }));
 
     if (tType === 'node') {
       const trackingNodeIds = edges.filter(ed => ed.source === tId || ed.target === tId).map(ed => ed.source === tId ? ed.target : ed.source);
@@ -109,12 +116,18 @@ export function usePointerEvents({
     } 
 
     if (e.target.getAttribute('data-type') === 'edge_text') {
-      setLengthModalInfo({ isOpen: true, edgeId: tId, initialValue: edges.find(ed => ed.id === tId)?.length?.toString() || '', x: e.clientX, y: e.clientY });
+      setLengthModalInfo({ isOpen: true, edgeId: tId, targetType: 'edge', initialValue: edges.find(ed => ed.id === tId)?.length?.toString() || '', x: e.clientX, y: e.clientY });
+      return;
+    }
+
+    if (e.target.getAttribute('data-type') === 'trapezoid_height') {
+      const quad = quads.find(q => q.id === tId);
+      setLengthModalInfo({ isOpen: true, edgeId: tId, targetType: 'trapezoid_height', initialValue: quad?.height != null ? String(quad.height) : '', x: e.clientX, y: e.clientY });
       return;
     }
 
     setDragState({ ...Constants.initialDragState, isDragging: true, type: 'wait_for_pan_or_click', startX: e.clientX, startY: e.clientY, logicalStartX: pt.x, logicalStartY: pt.y, targetType: tType, targetId: tId, initCamera: { ...camera } });
-  }, [tryCloseModals, camera, svgRef, currentMode, selectedIds, dragState, nodes, lines, texts, edges, faces, abortCurrentOperation, setLengthModalInfo, setTextModalInfo, setDragState]);
+  }, [tryCloseModals, camera, svgRef, currentMode, selectedIds, dragState, nodes, lines, texts, edges, quads, faces, abortCurrentOperation, setLengthModalInfo, setTextModalInfo, setDragState]);
 
   const handlePointerMove = useCallback((e) => {
     const rawPt = Geometry.getLogicalPoint(e.clientX, e.clientY, camera, svgRef.current?.getBoundingClientRect());
@@ -160,42 +173,144 @@ export function usePointerEvents({
       return;
     }
 
-    if (dragState.type?.startsWith('draw_triangle') || dragState.type?.startsWith('draw_line_') || dragState.type === 'move_node' || !dragState.type) {
+    if (dragState.type?.startsWith('draw_triangle') || dragState.type?.startsWith('draw_rect') || dragState.type?.startsWith('draw_trap') || dragState.type?.startsWith('draw_line_') || dragState.type === 'move_node' || !dragState.type) {
       let pt = { ...rawPt }, currentSnapLine = null, currentHoveredTarget = { id: null, type: null };
       
       const excludeIds = [
         dragState.type === 'move_node' ? dragState.sourceNodeId : null,
         dragState.type?.startsWith('draw_triangle_step1') ? dragState.sourceNodeId : null, 
         dragState.type?.startsWith('draw_triangle_step2') ? dragState.triangleNode1 : null, 
-        dragState.type?.startsWith('draw_triangle_step2') ? dragState.triangleNode2 : null
+        dragState.type?.startsWith('draw_triangle_step2') ? dragState.triangleNode2 : null,
+        ...(dragState.draftPoints || []).map(dp => dp.existingNodeId)
       ].filter(Boolean);
 
-      let minDist = 20 / camera.zoom;
-      nodes.forEach(n => {
-        if (excludeIds.includes(n.id)) return;
-        const d = Math.hypot(rawPt.x - n.x, rawPt.y - n.y);
-        if (d < minDist) { minDist = d; pt = { x: n.x, y: n.y }; currentHoveredTarget = { id: n.id, type: 'node' }; }
-      });
-      
-      if (!currentHoveredTarget.id) {
-        edges.forEach(edge => {
-          if (dragState.type === 'move_node' && (edge.source === dragState.sourceNodeId || edge.target === dragState.sourceNodeId)) return;
-          const n1 = nodes.find(n => n.id === edge.source), n2 = nodes.find(n => n.id === edge.target);
-          if (!n1 || !n2) return;
-          const dx = n2.x - n1.x, dy = n2.y - n1.y, lenSq = dx * dx + dy * dy;
-          if (lenSq === 0) return;
-          const t = ((rawPt.x - n1.x) * dx + (rawPt.y - n1.y) * dy) / lenSq;
-          if (t >= 0 && t <= 1) {
-            const projX = n1.x + t * dx, projY = n1.y + t * dy;
-            const d = Math.hypot(rawPt.x - projX, rawPt.y - projY);
-            if (d < minDist) { minDist = d; pt = { x: projX, y: projY }; currentHoveredTarget = { id: edge.id, type: 'edge' }; }
+      if (dragState.type === 'draw_trap_step3' && dragState.draftPoints?.length >= 3) {
+        const [p1, p2, p3] = dragState.draftPoints;
+        const bdx = p2.x - p1.x, bdy = p2.y - p1.y, bLen = Math.hypot(bdx, bdy);
+        if (bLen > 1e-6) {
+          const ux = bdx / bLen, uy = bdy / bLen;
+          const nx = -uy, ny = ux;
+          const tRaw = (rawPt.x - p3.x) * ux + (rawPt.y - p3.y) * uy;
+          let bestT = tRaw;
+          let bestDiff = 12 / camera.zoom;
+
+          nodes.forEach(n => {
+            if (excludeIds.includes(n.id)) return;
+            const tNode = (n.x - p3.x) * ux + (n.y - p3.y) * uy;
+            const perpDist = Math.abs((n.x - p3.x) * nx + (n.y - p3.y) * ny);
+            const dt = Math.abs(tNode - tRaw);
+            if (perpDist < 12 / camera.zoom && dt < bestDiff) {
+              bestDiff = dt;
+              bestT = tNode;
+              currentHoveredTarget = { id: n.id, type: 'node' };
+              currentSnapLine = { x1: n.x - nx * 9999, y1: n.y - ny * 9999, x2: n.x + nx * 9999, y2: n.y + ny * 9999 };
+            }
+          });
+
+          const tP1 = (p1.x - p3.x) * ux + (p1.y - p3.y) * uy;
+          if (Math.abs(tP1 - tRaw) < bestDiff) {
+            bestDiff = Math.abs(tP1 - tRaw);
+            bestT = tP1;
+            currentHoveredTarget = { id: null, type: null };
+            currentSnapLine = { x1: p1.x - nx * 9999, y1: p1.y - ny * 9999, x2: p1.x + nx * 9999, y2: p1.y + ny * 9999 };
           }
+
+          const tP2 = (p2.x - p3.x) * ux + (p2.y - p3.y) * uy;
+          if (Math.abs(tP2 - tRaw) < bestDiff) {
+            bestDiff = Math.abs(tP2 - tRaw);
+            bestT = tP2;
+            currentHoveredTarget = { id: null, type: null };
+            currentSnapLine = { x1: p2.x - nx * 9999, y1: p2.y - ny * 9999, x2: p2.x + nx * 9999, y2: p2.y + ny * 9999 };
+          }
+
+          const tIso = tP1 + tP2;
+          if (Math.abs(tIso) > 2 && Math.abs(tIso - tRaw) < bestDiff) {
+            bestT = tIso;
+            currentHoveredTarget = { id: null, type: null };
+            const tMid = (tP1 + tP2) / 2;
+            const midX = p3.x + ux * tMid, midY = p3.y + uy * tMid;
+            currentSnapLine = { x1: midX - nx * 9999, y1: midY - ny * 9999, x2: midX + nx * 9999, y2: midY + ny * 9999 };
+          }
+
+          pt = { x: p3.x + ux * bestT, y: p3.y + uy * bestT };
+        }
+      } else {
+        let minDist = 20 / camera.zoom;
+        nodes.forEach(n => {
+          if (excludeIds.includes(n.id)) return;
+          const d = Math.hypot(rawPt.x - n.x, rawPt.y - n.y);
+          if (d < minDist) { minDist = d; pt = { x: n.x, y: n.y }; currentHoveredTarget = { id: n.id, type: 'node' }; }
         });
+        
+        if (!currentHoveredTarget.id && !dragState.type?.startsWith('draw_rect_step2')) {
+          edges.forEach(edge => {
+            if (dragState.type === 'move_node' && (edge.source === dragState.sourceNodeId || edge.target === dragState.sourceNodeId)) return;
+            const n1 = nodes.find(n => n.id === edge.source), n2 = nodes.find(n => n.id === edge.target);
+            if (!n1 || !n2) return;
+            const dx = n2.x - n1.x, dy = n2.y - n1.y, lenSq = dx * dx + dy * dy;
+            if (lenSq === 0) return;
+            const t = ((rawPt.x - n1.x) * dx + (rawPt.y - n1.y) * dy) / lenSq;
+            if (t >= 0 && t <= 1) {
+              const projX = n1.x + t * dx, projY = n1.y + t * dy;
+              const d = Math.hypot(rawPt.x - projX, rawPt.y - projY);
+              if (d < minDist) { minDist = d; pt = { x: projX, y: projY }; currentHoveredTarget = { id: edge.id, type: 'edge' }; }
+            }
+          });
+        }
+
+        if (!currentHoveredTarget.id && (dragState.type === 'draw_rect_step1' || dragState.type === 'draw_trap_step1') && dragState.draftPoints?.length >= 1) {
+          const p1 = dragState.draftPoints[0];
+          const snapThresh = 12 / camera.zoom;
+          const dx = rawPt.x - p1.x, dy = rawPt.y - p1.y;
+          if (e.shiftKey) {
+            if (Math.abs(dx) >= Math.abs(dy)) {
+              pt = { x: rawPt.x, y: p1.y };
+              currentSnapLine = { x1: p1.x - 9999, y1: p1.y, x2: p1.x + 9999, y2: p1.y };
+            } else {
+              pt = { x: p1.x, y: rawPt.y };
+              currentSnapLine = { x1: p1.x, y1: p1.y - 9999, x2: p1.x, y2: p1.y + 9999 };
+            }
+          } else if (Math.abs(dy) < snapThresh) {
+            pt = { x: rawPt.x, y: p1.y };
+            currentSnapLine = { x1: p1.x - 9999, y1: p1.y, x2: p1.x + 9999, y2: p1.y };
+          } else if (Math.abs(dx) < snapThresh) {
+            pt = { x: p1.x, y: rawPt.y };
+            currentSnapLine = { x1: p1.x, y1: p1.y - 9999, x2: p1.x, y2: p1.y + 9999 };
+          }
+        }
+
+        if (dragState.type === 'draw_rect_step2' && currentHoveredTarget.type === 'node' && dragState.draftPoints?.length >= 2) {
+          const [p1, p2] = dragState.draftPoints;
+          const bdx = p2.x - p1.x, bdy = p2.y - p1.y, bLen = Math.hypot(bdx, bdy);
+          if (bLen > 1e-6) {
+            const ux = bdx / bLen, uy = bdy / bLen;
+            currentSnapLine = { x1: pt.x - ux * 9999, y1: pt.y - uy * 9999, x2: pt.x + ux * 9999, y2: pt.y + uy * 9999 };
+          }
+        }
+
+        if (!currentHoveredTarget.id && dragState.type === 'draw_trap_step2' && dragState.draftPoints?.length >= 2) {
+          const [p1, p2] = dragState.draftPoints;
+          const bdx = p2.x - p1.x, bdy = p2.y - p1.y, bLen = Math.hypot(bdx, bdy);
+          if (bLen > 1e-6) {
+            const ux = bdx / bLen, uy = bdy / bLen;
+            const nx = -uy, ny = ux;
+            const snapThresh = 12 / camera.zoom;
+            const t1 = (rawPt.x - p1.x) * ux + (rawPt.y - p1.y) * uy;
+            const t2 = (rawPt.x - p2.x) * ux + (rawPt.y - p2.y) * uy;
+            if (Math.abs(t1) < snapThresh) {
+              pt = { x: rawPt.x - t1 * ux, y: rawPt.y - t1 * uy };
+              currentSnapLine = { x1: p1.x - nx * 9999, y1: p1.y - ny * 9999, x2: p1.x + nx * 9999, y2: p1.y + ny * 9999 };
+            } else if (Math.abs(t2) < snapThresh) {
+              pt = { x: rawPt.x - t2 * ux, y: rawPt.y - t2 * uy };
+              currentSnapLine = { x1: p2.x - nx * 9999, y1: p2.y - ny * 9999, x2: p2.x + nx * 9999, y2: p2.y + ny * 9999 };
+            }
+          }
+        }
       }
 
       let tType = e.target.getAttribute('data-type'), tId = e.target.getAttribute('data-id');
       let finalHoveredTarget = { id: null, type: null };
-      if (tType === 'node' || tType === 'edge_text' || tType === 'text' || tType === 'face_label') finalHoveredTarget = { id: tId, type: tType };
+      if (tType === 'node' || tType === 'edge_text' || tType === 'trapezoid_height' || tType === 'text' || tType === 'face_label') finalHoveredTarget = { id: tId, type: tType };
       else if (currentHoveredTarget.type === 'node') finalHoveredTarget = currentHoveredTarget;
       else if (tType === 'line') finalHoveredTarget = { id: tId, type: tType };
       else if (currentHoveredTarget.type === 'edge') finalHoveredTarget = currentHoveredTarget;
@@ -203,7 +318,7 @@ export function usePointerEvents({
 
       setHoveredTarget(finalHoveredTarget);
 
-      if (!currentHoveredTarget.id && dragState.trackingNodeIds?.length > 0 && dragState.type !== 'move_node') {
+      if (!currentHoveredTarget.id && !currentSnapLine && dragState.trackingNodeIds?.length > 0 && dragState.type?.startsWith('draw_triangle')) {
         let minDistLine = 15 / camera.zoom;
         const sourceNode = nodes.find(n => n.id === (dragState.type.startsWith('draw_triangle_step1') ? dragState.sourceNodeId : dragState.triangleNode2));
         if (sourceNode) {
@@ -232,7 +347,7 @@ export function usePointerEvents({
 
     if (dragState.type === 'wait_for_pan_or_right_click') {
       const { targetType, targetId } = dragState;
-      if (['edge', 'edge_text', 'node', 'face', 'face_label', 'line', 'text'].includes(targetType)) executeDelete(new Set([targetId]));
+      if (['edge', 'edge_text', 'node', 'face', 'face_label', 'trapezoid_height', 'line', 'text'].includes(targetType)) executeDelete(new Set([targetId]));
       setDragState(Constants.initialDragState); setSnapLine(null); setHoveredTarget({ id: null, type: null }); return;
     }
 
@@ -250,6 +365,144 @@ export function usePointerEvents({
       texts.forEach(t => { if (t.x >= minX && t.x <= maxX && t.y >= minY && t.y <= maxY) newSelected.add(t.id); });
 
       setSelectedIds(newSelected); setDragState(Constants.initialDragState); return;
+    }
+
+    const commitQuad = (shapeType, cornerPts) => {
+      const snapThresh = 12 / camera.zoom;
+      const newNodesToAdd = [];
+      const usedNodeIds = new Set();
+      const resolvedNodeIds = cornerPts.map(pt => {
+        if (pt.existingNodeId && !usedNodeIds.has(pt.existingNodeId)) {
+          usedNodeIds.add(pt.existingNodeId);
+          return pt.existingNodeId;
+        }
+        let found = null;
+        let bestD = snapThresh;
+        nodes.forEach(n => {
+          if (usedNodeIds.has(n.id)) return;
+          const d = Math.hypot(n.x - pt.x, n.y - pt.y);
+          if (d < bestD) { bestD = d; found = n; }
+        });
+        if (found) {
+          usedNodeIds.add(found.id);
+          return found.id;
+        }
+        const newNode = { id: Constants.generateId(), x: pt.x, y: pt.y };
+        newNodesToAdd.push(newNode);
+        usedNodeIds.add(newNode.id);
+        return newNode.id;
+      });
+
+      if (new Set(resolvedNodeIds).size !== 4) return false;
+
+      const [id0, id1, id2, id3] = resolvedNodeIds;
+      const perimPairs = [[id0, id1], [id1, id2], [id2, id3], [id3, id0]];
+      const newEdgesToAdd = [];
+      const perimEdges = perimPairs.map(([a, b]) => {
+        const existing = edges.find(ed => (ed.source === a && ed.target === b) || (ed.source === b && ed.target === a));
+        if (existing) return existing;
+        const created = { id: Constants.generateId(), source: a, target: b, length: null };
+        newEdgesToAdd.push(created);
+        return created;
+      });
+
+      if (shapeType === 'rectangle') {
+        const syncPair = (ea, eb) => {
+          if (ea.length !== null && eb.length === null && newEdgesToAdd.includes(eb)) eb.length = ea.length;
+          else if (eb.length !== null && ea.length === null && newEdgesToAdd.includes(ea)) ea.length = eb.length;
+        };
+        syncPair(perimEdges[0], perimEdges[2]);
+        syncPair(perimEdges[1], perimEdges[3]);
+      }
+
+      if (newNodesToAdd.length > 0) setNodes(prev => [...prev, ...newNodesToAdd]);
+      if (newEdgesToAdd.length > 0) setEdges(prev => [...prev, ...newEdgesToAdd]);
+
+      const newQuad = shapeType === 'trapezoid'
+        ? { id: `quad-${Constants.generateId()}`, shapeType: 'trapezoid', nodeIds: resolvedNodeIds, height: null }
+        : { id: `quad-${Constants.generateId()}`, shapeType: 'rectangle', nodeIds: resolvedNodeIds };
+      setQuads(prev => [...prev, newQuad]);
+      setShouldSaveHistory(true);
+      setDragState(Constants.initialDragState);
+      setSnapLine(null);
+      setHoveredTarget({ id: null, type: null });
+      return true;
+    };
+
+    if (dragState.type === 'draw_rect_step1_end_down') {
+      const pt = (snapLine || hoveredTarget.id) ? { x: dragState.currentX, y: dragState.currentY } : Geometry.getLogicalPoint(e.clientX, e.clientY, camera, svgRef.current?.getBoundingClientRect());
+      const p1 = dragState.draftPoints[0];
+      if (Math.hypot(pt.x - p1.x, pt.y - p1.y) < 2) {
+        setDragState(p => ({ ...p, isDragging: false, type: 'draw_rect_step1' }));
+        return;
+      }
+      const existingNodeId = hoveredTarget.type === 'node' ? hoveredTarget.id : null;
+      const p2 = existingNodeId ? (() => { const n = nodes.find(nd => nd.id === existingNodeId); return n ? { x: n.x, y: n.y, existingNodeId } : { x: pt.x, y: pt.y, existingNodeId: null }; })() : { x: pt.x, y: pt.y, existingNodeId: null };
+      setDragState(p => ({ ...p, isDragging: false, type: 'draw_rect_step2', draftPoints: [p1, p2], currentX: p2.x, currentY: p2.y }));
+      setSnapLine(null); setHoveredTarget({ id: null, type: null });
+      return;
+    }
+
+    if (dragState.type === 'draw_rect_step2_end_down') {
+      const pt = (snapLine || hoveredTarget.id) ? { x: dragState.currentX, y: dragState.currentY } : Geometry.getLogicalPoint(e.clientX, e.clientY, camera, svgRef.current?.getBoundingClientRect());
+      const [p1, p2] = dragState.draftPoints;
+      const rect = Geometry.computeRectanglePoints(p1, p2, pt);
+      if (!rect || rect.absH < 2) {
+        setDragState(p => ({ ...p, isDragging: false, type: 'draw_rect_step2' }));
+        return;
+      }
+      if (!commitQuad('rectangle', [p1, p2, rect.p3, rect.p4])) {
+        setDragState(p => ({ ...p, isDragging: false, type: 'draw_rect_step2' }));
+      }
+      return;
+    }
+
+    if (dragState.type === 'draw_trap_step1_end_down') {
+      const pt = (snapLine || hoveredTarget.id) ? { x: dragState.currentX, y: dragState.currentY } : Geometry.getLogicalPoint(e.clientX, e.clientY, camera, svgRef.current?.getBoundingClientRect());
+      const p1 = dragState.draftPoints[0];
+      if (Math.hypot(pt.x - p1.x, pt.y - p1.y) < 2) {
+        setDragState(p => ({ ...p, isDragging: false, type: 'draw_trap_step1' }));
+        return;
+      }
+      const existingNodeId = hoveredTarget.type === 'node' ? hoveredTarget.id : null;
+      const p2 = existingNodeId ? (() => { const n = nodes.find(nd => nd.id === existingNodeId); return n ? { x: n.x, y: n.y, existingNodeId } : { x: pt.x, y: pt.y, existingNodeId: null }; })() : { x: pt.x, y: pt.y, existingNodeId: null };
+      setDragState(p => ({ ...p, isDragging: false, type: 'draw_trap_step2', draftPoints: [p1, p2], currentX: p2.x, currentY: p2.y }));
+      setSnapLine(null); setHoveredTarget({ id: null, type: null });
+      return;
+    }
+
+    if (dragState.type === 'draw_trap_step2_end_down') {
+      const pt = (snapLine || hoveredTarget.id) ? { x: dragState.currentX, y: dragState.currentY } : Geometry.getLogicalPoint(e.clientX, e.clientY, camera, svgRef.current?.getBoundingClientRect());
+      const [p1, p2] = dragState.draftPoints;
+      const bdx = p2.x - p1.x, bdy = p2.y - p1.y, bLen = Math.hypot(bdx, bdy);
+      const perpDist = bLen > 1e-6 ? Math.abs((pt.x - p1.x) * (-bdy / bLen) + (pt.y - p1.y) * (bdx / bLen)) : 0;
+      if (perpDist < 2) {
+        setDragState(p => ({ ...p, isDragging: false, type: 'draw_trap_step2' }));
+        return;
+      }
+      const existingNodeId = hoveredTarget.type === 'node' ? hoveredTarget.id : null;
+      const p3 = existingNodeId ? (() => { const n = nodes.find(nd => nd.id === existingNodeId); return n ? { x: n.x, y: n.y, existingNodeId } : { x: pt.x, y: pt.y, existingNodeId: null }; })() : { x: pt.x, y: pt.y, existingNodeId: null };
+      setDragState(p => ({ ...p, isDragging: false, type: 'draw_trap_step3', draftPoints: [p1, p2, p3], currentX: p3.x, currentY: p3.y }));
+      setSnapLine(null); setHoveredTarget({ id: null, type: null });
+      return;
+    }
+
+    if (dragState.type === 'draw_trap_step3_end_down') {
+      const [p1, p2, p3] = dragState.draftPoints;
+      const bdx = p2.x - p1.x, bdy = p2.y - p1.y, bLen = Math.hypot(bdx, bdy);
+      if (bLen < 1e-6) { setDragState(p => ({ ...p, isDragging: false, type: 'draw_trap_step3' })); return; }
+      const ux = bdx / bLen, uy = bdy / bLen;
+      const tCur = (dragState.currentX - p3.x) * ux + (dragState.currentY - p3.y) * uy;
+      const p4 = { x: p3.x + ux * tCur, y: p3.y + uy * tCur, existingNodeId: null };
+      if (Math.hypot(p4.x - p3.x, p4.y - p3.y) < 2) {
+        setDragState(p => ({ ...p, isDragging: false, type: 'draw_trap_step3' }));
+        return;
+      }
+      const ordered = Geometry.normalizeTrapezoidOrder(p1, p2, p3, p4);
+      if (!commitQuad('trapezoid', ordered)) {
+        setDragState(p => ({ ...p, isDragging: false, type: 'draw_trap_step3' }));
+      }
+      return;
     }
 
     if (dragState.type === 'draw_triangle_step1_end_down' || dragState.type === 'draw_triangle_step2_end_down') {
@@ -306,6 +559,15 @@ export function usePointerEvents({
 
       if (targetType === 'face' || targetType === 'face_label') {
         setSelectedIds(new Set([targetId])); setDragState(Constants.initialDragState); setFaceModalInfo({ isOpen: true, faceId: targetId, x: startX, y: startY });
+      } else if (currentMode === 'rectangle' || currentMode === 'trapezoid') {
+        setSelectedIds(new Set());
+        let startPt = { x: pt.x, y: pt.y, existingNodeId: null };
+        if (targetType === 'edge') {
+          const edge = edges.find(ed => ed.id === targetId);
+          const snapPt = Geometry.getEdgeSnapPoint(pt, edge, nodes);
+          startPt = { x: snapPt.x, y: snapPt.y, existingNodeId: null };
+        }
+        setDragState({ ...Constants.initialDragState, type: currentMode === 'rectangle' ? 'draw_rect_step1' : 'draw_trap_step1', draftPoints: [startPt], currentX: startPt.x, currentY: startPt.y });
       } else if (targetType === 'edge') {
         setSelectedIds(new Set());
         const edge = edges.find(ed => ed.id === targetId), snapPt = Geometry.getEdgeSnapPoint(pt, edge, nodes), newNode = { id: Constants.generateId(), x: snapPt.x, y: snapPt.y };
@@ -319,15 +581,22 @@ export function usePointerEvents({
         setSelectedIds(new Set([newNode.id]));
       }
     } else if (dragState.type === 'node_down') {
-      setDragState({ ...Constants.initialDragState, type: 'draw_triangle_step1', sourceNodeId: dragState.sourceNodeId, startX: dragState.logicalStartX, startY: dragState.logicalStartY, currentX: dragState.logicalStartX, currentY: dragState.logicalStartY, trackingNodeIds: dragState.trackingNodeIds });
-      setHoveredTarget({ id: null, type: null });
+      if (currentMode === 'rectangle' || currentMode === 'trapezoid') {
+        const n = nodes.find(nd => nd.id === dragState.sourceNodeId);
+        const startPt = n ? { x: n.x, y: n.y, existingNodeId: n.id } : { x: dragState.logicalStartX, y: dragState.logicalStartY, existingNodeId: null };
+        setDragState({ ...Constants.initialDragState, type: currentMode === 'rectangle' ? 'draw_rect_step1' : 'draw_trap_step1', draftPoints: [startPt], currentX: startPt.x, currentY: startPt.y });
+        setHoveredTarget({ id: null, type: null });
+      } else {
+        setDragState({ ...Constants.initialDragState, type: 'draw_triangle_step1', sourceNodeId: dragState.sourceNodeId, startX: dragState.logicalStartX, startY: dragState.logicalStartY, currentX: dragState.logicalStartX, currentY: dragState.logicalStartY, trackingNodeIds: dragState.trackingNodeIds });
+        setHoveredTarget({ id: null, type: null });
+      }
     } else if (dragState.type === 'pan') {
       if (dragState.returnTo === 'draw_line_active') setDragState(prev => ({ ...prev, isDragging: false, type: 'draw_line_active' }));
       else { setDragState(Constants.initialDragState); setSnapLine(null); setHoveredTarget({ id: null, type: null }); }
     } else if (dragState.type === 'move_node') {
       setShouldSaveHistory(true); setDragState(Constants.initialDragState); setSnapLine(null); setHoveredTarget({ id: null, type: null });
     }
-  }, [dragState, selectedIds, nodes, lines, texts, edges, camera, svgRef, snapLine, hoveredTarget, setFaceModalInfo, executeDelete, setShouldSaveHistory, setDragState, setSnapLine, setHoveredTarget, setSelectedIds, setNodes, setEdges]);
+  }, [dragState, selectedIds, nodes, lines, texts, edges, currentMode, camera, svgRef, snapLine, hoveredTarget, setFaceModalInfo, executeDelete, setShouldSaveHistory, setDragState, setSnapLine, setHoveredTarget, setSelectedIds, setNodes, setEdges, setQuads]);
 
   const getHintText = useCallback(() => {
     if (currentMode === 'select') {
@@ -337,12 +606,20 @@ export function usePointerEvents({
       return "左ドラッグで矩形選択 / 要素をクリックで選択 (Shiftで追加) / 選択後ドラッグで移動・回転";
     }
     if (dragState.type?.startsWith('draw_triangle')) return "次のポイントをクリックして三角形を作図 (右クリックでキャンセル)";
+    if (dragState.type?.startsWith('draw_rect_step1')) return "長方形の1辺目の終点をクリック (Shiftで水平・垂直 / 右クリックでキャンセル)";
+    if (dragState.type?.startsWith('draw_rect_step2')) return "長方形の奥行き・高さをクリックして確定 (右クリックでキャンセル)";
+    if (dragState.type?.startsWith('draw_trap_step1')) return "台形の1つ目の平行辺の終点をクリック (Shiftで水平・垂直 / 右クリックでキャンセル)";
+    if (dragState.type?.startsWith('draw_trap_step2')) return "対辺（平行な辺）の始点をクリック (右クリックでキャンセル)";
+    if (dragState.type?.startsWith('draw_trap_step3')) return "平行な対辺上の終点をクリックして台形を確定 (右クリックでキャンセル)";
     if (dragState.type === 'move_node') return "要素を移動中...";
     if (dragState.type?.startsWith('draw_line_')) return "次のポイントをクリックして線を引く (右クリックで確定して終了)";
     if (dragState.type === 'pan' || dragState.type === 'wait_for_pan_or_click') return "キャンバスを移動中...";
+    if (currentMode === 'rectangle') return "長方形の1辺目の始点をクリック (既存頂点・辺にもスナップ / 右ドラッグで視点移動)";
+    if (currentMode === 'trapezoid') return "台形の上底（または下底）の始点をクリック (既存頂点・辺にもスナップ / 右ドラッグで視点移動)";
     if (currentMode === 'line') return "左クリックで直線の始点を決定 / 要素クリックで選択";
     if (currentMode === 'curve') return "左クリックで曲線の始点を決定 / 要素クリックで選択";
     if (currentMode === 'text') return "クリックした場所にテキストを追加 / 要素クリックで編集";
+    if (hoveredTarget.type === 'trapezoid_height') return "高さ：左クリックで台形の高さを入力 / 右クリックで削除";
     if (hoveredTarget.type === 'face') return "面：左クリックで種類を選択 / 右クリックで削除";
     if (hoveredTarget.type === 'edge') return "辺：左クリックでポイント追加・作図開始 / 右クリックで削除";
     if (hoveredTarget.type === 'node') return "頂点：ドラッグで移動 / 左クリックで作図開始 / 右クリックで削除";

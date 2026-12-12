@@ -43,6 +43,7 @@ export const migrateData = (parsed) => {
   return {
     nodes: parsed.nodes,
     edges: parsed.edges.map(e => ({ ...e, length: e.length === undefined ? null : e.length })),
+    quads: Array.isArray(parsed.quads) ? parsed.quads : [],
     lines: importedLines,
     texts: importedTexts,
     faceTypes: parsed.faceTypes || {},

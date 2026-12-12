@@ -1,5 +1,5 @@
 import { defaultSlopeTypes, defaultAttributes } from '../constants/defaults.js';
-import { calculateDisplayBoundingBox, getSvgPathFromPoints } from './geometry.js';
+import { calculateDisplayBoundingBox, getSvgPathFromPoints, getOptionalEdgeIds, getTrapezoidHeightGeometry } from './geometry.js';
 
 // 5. HTML Export Utility
 // ==========================================
@@ -65,18 +65,47 @@ export const exportToHTML = (printOptions, drawData) => {
   facesWithNumbers.forEach(face => {
     const pts = face.nodes.map(n => `${n.x},${n.y}`).join(' '), typeId = faceTypes[face.id] || 't1', sType = slopeTypes.find(t => t.id === typeId) || slopeTypes[0] || defaultSlopeTypes[0];
     const displayName = `${sType.shortName || sType.name.charAt(0)}${face.number}`;
-    const cx = face.nodes.reduce((s, n) => s + n.x, 0) / 3, cy = face.nodes.reduce((s, n) => s + n.y, 0) / 3;
+    const cx = face.nodes.reduce((s, n) => s + n.x, 0) / face.nodes.length, cy = face.nodes.reduce((s, n) => s + n.y, 0) / face.nodes.length;
     const isDeduct = faceDeductions[face.id];
+    const isInvalid = face.status === 'invalid_triangle' || face.status === 'invalid_quad';
 
     let fill = sType.color, fillOpacity = 0.4, stroke = "transparent", strokeW = 0, dashArray = "none";
     if (isDeduct) { fill = "url(#deduct-pattern-print)"; fillOpacity = 1; stroke = sType.color; strokeW = 2; dashArray = "4 4"; }
 
-    if (face.status === 'invalid_triangle') { fill = "#e11d48"; fillOpacity = 0.2; stroke = "transparent"; dashArray = "none"; }
+    if (isInvalid) { fill = "#e11d48"; fillOpacity = 0.2; stroke = "transparent"; dashArray = "none"; }
     else if (face.status === 'missing_length') { fillOpacity = 0.1; stroke = sType.color; strokeW = 2; dashArray = "8 6"; }
 
     let maskAttr = (!isDeduct && face.status === 'valid') ? `mask="url(#deduction-mask-print)"` : "";
 
     svgContent += `<polygon points="${pts}" fill="${fill}" fill-opacity="${fillOpacity}" stroke="${stroke}" stroke-width="${strokeW}" stroke-dasharray="${dashArray}" stroke-linejoin="round" ${maskAttr} />`;
+
+    if (face.shapeType === 'trapezoid') {
+      const heightGeom = getTrapezoidHeightGeometry(face.nodes);
+      if (heightGeom) {
+        const hasHeight = face.height !== null && face.height !== undefined;
+        const hStroke = hasHeight ? '#0284c7' : '#e11d48';
+        const heightText = hasHeight ? `H=${Number(face.height).toFixed(fractionDigits)}` : 'H=?';
+        const s = Math.min(8, heightGeom.pixelHeight * 0.25);
+        const pAx = heightGeom.x2 + heightGeom.ux * heightGeom.dirU * s;
+        const pAy = heightGeom.y2 + heightGeom.uy * heightGeom.dirU * s;
+        const pBx = pAx - heightGeom.px * s;
+        const pBy = pAy - heightGeom.py * s;
+        const pCx = heightGeom.x2 - heightGeom.px * s;
+        const pCy = heightGeom.y2 - heightGeom.py * s;
+        const lblX = heightGeom.mx - heightGeom.ux * heightGeom.dirU * 16;
+        const lblY = heightGeom.my - heightGeom.uy * heightGeom.dirU * 16;
+        svgContent += `<line x1="${heightGeom.x1}" y1="${heightGeom.y1}" x2="${heightGeom.x2}" y2="${heightGeom.y2}" stroke="${hStroke}" stroke-width="1.5" stroke-dasharray="4 3" />`;
+        if (s > 1e-3) {
+          svgContent += `<polyline points="${pAx},${pAy} ${pBx},${pBy} ${pCx},${pCy}" fill="none" stroke="${hStroke}" stroke-width="1.2" />`;
+        }
+        svgContent += `<g class="svg-draggable" style="cursor: move; pointer-events: all; user-select: none;" transform="translate(0,0)">
+          <g transform="translate(${lblX}, ${lblY}) rotate(${heightGeom.angle})">
+            <text class="text-outline dynamic-text" data-base-size="7" data-base-stroke="2" data-base-y="0" y="0" dominant-baseline="middle" text-anchor="middle" stroke="white" stroke-width="${2 * fontSizeMultiplier}" stroke-linejoin="round" fill="none" font-size="${7 * fontSizeMultiplier}" font-weight="bold">${heightText}</text>
+            <text class="dynamic-text" data-base-size="7" data-base-y="0" y="0" dominant-baseline="middle" text-anchor="middle" fill="${hasHeight ? '#0369a1' : '#e11d48'}" font-size="${7 * fontSizeMultiplier}" font-weight="bold">${heightText}</text>
+          </g>
+        </g>`;
+      }
+    }
 
     if (face.status === 'valid') {
       const areaStr = face.area !== null ? (isDeduct ? `-${face.area.toFixed(fractionDigits)}` : face.area.toFixed(fractionDigits)) : '';
@@ -112,13 +141,16 @@ export const exportToHTML = (printOptions, drawData) => {
     }
   });
 
+  const optionalEdgeIds = getOptionalEdgeIds(edges, facesWithNumbers);
+
   edges.forEach(edge => {
     const n1 = nodes.find(n => n.id === edge.source), n2 = nodes.find(n => n.id === edge.target);
     if (!n1 || !n2) return;
     const cx = (n1.x + n2.x) / 2, cy = (n1.y + n2.y) / 2, dx = n2.x - n1.x, dy = n2.y - n1.y, len = Math.hypot(dx, dy), hasLength = edge.length !== null;
+    const isOptionalUnset = !hasLength && optionalEdgeIds.has(edge.id);
     let targetX = cx, targetY = cy, hasTarget = false, offsetX = 0, offsetY = 0, nx = 0, ny = -1; 
     const adjFace = facesWithNumbers.find(f => f.edges.some(e => e?.id === edge.id));
-    if (adjFace) { targetX = adjFace.nodes.reduce((s, n) => s + n.x, 0) / 3; targetY = adjFace.nodes.reduce((s, n) => s + n.y, 0) / 3; hasTarget = true; }
+    if (adjFace) { targetX = adjFace.nodes.reduce((s, n) => s + n.x, 0) / adjFace.nodes.length; targetY = adjFace.nodes.reduce((s, n) => s + n.y, 0) / adjFace.nodes.length; hasTarget = true; }
     if (len > 0) {
       nx = -dy / len; ny = dx / len;
       if (hasTarget && nx * (targetX - cx) + ny * (targetY - cy) < 0) { nx = -nx; ny = -ny; } else if (!hasTarget && ny > 0) { nx = -nx; ny = -ny; }
@@ -126,14 +158,16 @@ export const exportToHTML = (printOptions, drawData) => {
     }
     let angle = Math.atan2(dy, dx) * (180 / Math.PI); if (angle > 90 || angle < -90) angle += 180;
     const lengthText = hasLength ? Number(edge.length).toFixed(fractionDigits) : '?';
-    svgContent += `<line x1="${n1.x}" y1="${n1.y}" x2="${n2.x}" y2="${n2.y}" stroke="${hasLength ? '#334155' : '#e11d48'}" stroke-width="2" stroke-dasharray="${hasLength ? 'none' : '4 4'}" />`;
+    svgContent += `<line x1="${n1.x}" y1="${n1.y}" x2="${n2.x}" y2="${n2.y}" stroke="${hasLength || isOptionalUnset ? '#334155' : '#e11d48'}" stroke-width="2" stroke-dasharray="${hasLength || isOptionalUnset ? 'none' : '4 4'}" />`;
     
-    svgContent += `<g class="svg-draggable" style="cursor: move; pointer-events: all; user-select: none;" transform="translate(0,0)">
-      <g class="edge-text-group" transform="translate(${cx + offsetX}, ${cy + offsetY}) rotate(${angle})" data-cx="${cx}" data-cy="${cy}" data-nx="${nx}" data-ny="${ny}" data-angle="${angle}">
-        <text class="text-outline dynamic-text edge-text" data-base-size="8" data-base-stroke="2" data-base-y="0" y="0" dominant-baseline="middle" text-anchor="middle" stroke="white" stroke-width="${2 * fontSizeMultiplier}" stroke-linejoin="round" fill="none" font-size="${8 * fontSizeMultiplier}" font-weight="bold">${lengthText}</text>
-        <text class="dynamic-text edge-text" data-base-size="8" data-base-y="0" y="0" dominant-baseline="middle" text-anchor="middle" fill="${hasLength ? '#1e293b' : '#e11d48'}" font-size="${8 * fontSizeMultiplier}" font-weight="bold">${lengthText}</text>
-      </g>
-    </g>`;
+    if (!isOptionalUnset) {
+      svgContent += `<g class="svg-draggable" style="cursor: move; pointer-events: all; user-select: none;" transform="translate(0,0)">
+        <g class="edge-text-group" transform="translate(${cx + offsetX}, ${cy + offsetY}) rotate(${angle})" data-cx="${cx}" data-cy="${cy}" data-nx="${nx}" data-ny="${ny}" data-angle="${angle}">
+          <text class="text-outline dynamic-text edge-text" data-base-size="8" data-base-stroke="2" data-base-y="0" y="0" dominant-baseline="middle" text-anchor="middle" stroke="white" stroke-width="${2 * fontSizeMultiplier}" stroke-linejoin="round" fill="none" font-size="${8 * fontSizeMultiplier}" font-weight="bold">${lengthText}</text>
+          <text class="dynamic-text edge-text" data-base-size="8" data-base-y="0" y="0" dominant-baseline="middle" text-anchor="middle" fill="${hasLength ? '#1e293b' : '#e11d48'}" font-size="${8 * fontSizeMultiplier}" font-weight="bold">${lengthText}</text>
+        </g>
+      </g>`;
+    }
   });
 
   lines.forEach(line => {
@@ -155,14 +189,27 @@ export const exportToHTML = (printOptions, drawData) => {
     if (typeFaces.length === 0) return null;
     const parentFaces = typeFaces.filter(f => !faceDeductions[f.id]);
     const deductFaces = typeFaces.filter(f => faceDeductions[f.id]);
+    const hasNonTriangle = typeFaces.some(f => f.shapeType && f.shapeType !== 'triangle');
     return {
       id: type.id, name: type.name, color: type.color, shortName: type.shortName || type.name.charAt(0),
+      hasNonTriangle,
       faces: typeFaces.map(f => {
         const isDeduct = !!faceDeductions[f.id];
+        const shapeType = f.shapeType || 'triangle';
+        let dims = {};
+        if (shapeType === 'rectangle') {
+          dims = { a: f.dimA ?? 0, b: f.dimB ?? 0 };
+        } else if (shapeType === 'trapezoid') {
+          dims = { top: f.topLength ?? 0, bottom: f.bottomLength ?? 0, height: f.height ?? 0 };
+        } else {
+          dims = { a: f.edges[0]?.length || 0, b: f.edges[1]?.length || 0, c: f.edges[2]?.length || 0 };
+        }
         return {
            id: f.id,
+           shapeType,
            displayName: isDeduct ? `(控除)${type.shortName || type.name.charAt(0)}${f.number}` : `${type.shortName || type.name.charAt(0)}${f.number}`,
            edges: [f.edges[0]?.length||0, f.edges[1]?.length||0, f.edges[2]?.length||0],
+           dims,
            area: f.area, isDeduct
         };
       }),
@@ -475,19 +522,42 @@ body.bw-mode .scale-container, body.bw-mode .title-container { color: #111 !impo
       const deductCount = combinedFaces.filter(f => f.isDeduct).length;
       
       chunks.forEach((chunk, chunkIdx) => {
-        let singleTableHTML = \`<div class="title">\${type.name} 計算書\${chunks.length > 1 ? \` (\${chunkIdx + 1}/\${chunks.length})\` : ''}</div><table><tr><th colspan="5" style="text-align:left; background-color:\${type.color}30;">\${type.name}\${deductCount > 0 ? ' (控除含む)' : ''}</th></tr><tr><th width="20%">番号</th><th width="20%">辺a (m)</th><th width="20%">辺b (m)</th><th width="20%">辺c (m)</th><th width="20%">面積(㎡)</th></tr>\`;
+        const useUnified = !!type.hasNonTriangle;
+        const colCount = useUnified ? 4 : 5;
+        const summaryColSpan = colCount - 1;
+        let singleTableHTML = \`<div class="title">\${type.name} 計算書\${chunks.length > 1 ? \` (\${chunkIdx + 1}/\${chunks.length})\` : ''}</div><table><tr><th colspan="\${colCount}" style="text-align:left; background-color:\${type.color}30;">\${type.name}\${deductCount > 0 ? ' (控除含む)' : ''}</th></tr>\`;
+        if (useUnified) {
+          singleTableHTML += \`<tr><th width="18%">番号</th><th width="14%">形状</th><th width="46%">寸法・計算式 (m)</th><th width="22%">面積(㎡)</th></tr>\`;
+        } else {
+          singleTableHTML += \`<tr><th width="20%">番号</th><th width="20%">辺a (m)</th><th width="20%">辺b (m)</th><th width="20%">辺c (m)</th><th width="20%">面積(㎡)</th></tr>\`;
+        }
         
         chunk.forEach(f => {
           const faceAreaStr = f.isDeduct ? \`-\${f.area.toFixed(fractionDigits)}\` : f.area.toFixed(fractionDigits);
-          singleTableHTML += \`<tr><td>\${f.displayName}</td><td>\${f.edges[0].toFixed(fractionDigits)}</td><td>\${f.edges[1].toFixed(fractionDigits)}</td><td>\${f.edges[2].toFixed(fractionDigits)}</td><td style="color:\${f.isDeduct ? '#e11d48' : 'inherit'};">\${faceAreaStr}</td></tr>\`;
+          if (useUnified) {
+            let shapeLabel = '三角形';
+            let formulaStr = '';
+            if (f.shapeType === 'rectangle') {
+              shapeLabel = '長方形';
+              formulaStr = \`\${f.dims.a.toFixed(fractionDigits)} × \${f.dims.b.toFixed(fractionDigits)}\`;
+            } else if (f.shapeType === 'trapezoid') {
+              shapeLabel = '台形';
+              formulaStr = \`(\${f.dims.top.toFixed(fractionDigits)} + \${f.dims.bottom.toFixed(fractionDigits)}) × \${f.dims.height.toFixed(fractionDigits)} ÷ 2\`;
+            } else {
+              formulaStr = \`a=\${f.dims.a.toFixed(fractionDigits)}, b=\${f.dims.b.toFixed(fractionDigits)}, c=\${f.dims.c.toFixed(fractionDigits)}\`;
+            }
+            singleTableHTML += \`<tr><td>\${f.displayName}</td><td>\${shapeLabel}</td><td style="text-align:left; padding-left:0.5em;">\${formulaStr}</td><td style="color:\${f.isDeduct ? '#e11d48' : 'inherit'};">\${faceAreaStr}</td></tr>\`;
+          } else {
+            singleTableHTML += \`<tr><td>\${f.displayName}</td><td>\${f.edges[0].toFixed(fractionDigits)}</td><td>\${f.edges[1].toFixed(fractionDigits)}</td><td>\${f.edges[2].toFixed(fractionDigits)}</td><td style="color:\${f.isDeduct ? '#e11d48' : 'inherit'};">\${faceAreaStr}</td></tr>\`;
+          }
         });
         
         if (chunkIdx === chunks.length - 1) {
           if (deductCount > 0) {
-            singleTableHTML += \`<tr><td colspan="4" style="text-align:right; background-color:#f8fafc;">小計</td><td style="background-color:#f8fafc;">\${type.parentTotal.toFixed(fractionDigits)}</td></tr>\`;
-            singleTableHTML += \`<tr><td colspan="4" style="text-align:right; background-color:#fef2f2; color:#e11d48;">控除合計</td><td style="background-color:#fef2f2; color:#e11d48;">-\${type.deductTotal.toFixed(fractionDigits)}</td></tr>\`;
+            singleTableHTML += \`<tr><td colspan="\${summaryColSpan}" style="text-align:right; background-color:#f8fafc;">小計</td><td style="background-color:#f8fafc;">\${type.parentTotal.toFixed(fractionDigits)}</td></tr>\`;
+            singleTableHTML += \`<tr><td colspan="\${summaryColSpan}" style="text-align:right; background-color:#fef2f2; color:#e11d48;">控除合計</td><td style="background-color:#fef2f2; color:#e11d48;">-\${type.deductTotal.toFixed(fractionDigits)}</td></tr>\`;
           }
-          singleTableHTML += \`<tr><td colspan="4" style="text-align:right; font-weight:bold; background-color:#f1f5f9;">\${deductCount > 0 ? '差引合計' : '合計'}</td><td style="font-weight:bold; background-color:#f1f5f9;">\${type.netTotal.toFixed(fractionDigits)}</td></tr>\`;
+          singleTableHTML += \`<tr><td colspan="\${summaryColSpan}" style="text-align:right; font-weight:bold; background-color:#f1f5f9;">\${deductCount > 0 ? '差引合計' : '合計'}</td><td style="font-weight:bold; background-color:#f1f5f9;">\${type.netTotal.toFixed(fractionDigits)}</td></tr>\`;
         }
         singleTableHTML += \`</table>\`;
         

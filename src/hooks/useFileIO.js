@@ -24,6 +24,7 @@ export function useFileIO({
           updateState({
             nodes: migrated.nodes,
             edges: migrated.edges,
+            quads: migrated.quads,
             lines: migrated.lines,
             texts: migrated.texts,
             faceTypes: migrated.faceTypes,
@@ -37,7 +38,7 @@ export function useFileIO({
           setSelectedIds(new Set()); 
           
           setTimeout(() => {
-            const newFaces = Geometry.computeFaces(migrated.nodes, migrated.edges, migrated.fractionDigits);
+            const newFaces = Geometry.computeFaces(migrated.nodes, migrated.edges, migrated.fractionDigits, migrated.quads);
             const newFacesWithNumbers = Geometry.computeFacesWithNumbers(newFaces, migrated.faceTypes);
             handleFitToView(migrated.nodes, migrated.lines, migrated.texts, migrated.edges, newFacesWithNumbers);
           }, 100); 

@@ -10,6 +10,8 @@ export const defaultSlopeTypes = [
   { id: 't5', name: '緑化材B', shortName: '緑B', color: '#eab308' }, 
 ];
 
+export const defaultQuads = [];
+
 export const defaultAttributes = [
   { id: "aa5m69ol6", key: "年度", value: "令和8年度" },
   { id: "vhjyzhaz4", key: "事業名", value: "〇〇事業" },
@@ -124,6 +126,7 @@ export const initialDragState = {
   trackingNodeIds: [], triangleNode1: null, triangleNode2: null, isNode2New: false,
   edge1Id: null, targetType: null, targetId: null, initialLine: null, initialText: null,
   activeLinePoints: [], isCurveMode: false,
+  draftPoints: [],
   initialNodes: [], initialLines: [], initialTexts: [],
   elementsToMove: { nodeIds: new Set(), lineIds: new Set(), textIds: new Set() },
   centerX: 0, centerY: 0

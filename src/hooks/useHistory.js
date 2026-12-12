@@ -23,6 +23,7 @@ export function useHistory(currentState, updateState, cancelDraw, closeModalsAnd
       updateState({
         nodes: state.nodes, 
         edges: state.edges, 
+        quads: state.quads || [],
         lines: state.lines || [], 
         texts: state.texts || [],
         faceTypes: state.faceTypes, 

@@ -31,6 +31,7 @@ export default function App() {
 
   const [nodes, setNodes] = useState(initData?.nodes || Constants.defaultNodes);
   const [edges, setEdges] = useState(initData?.edges || Constants.defaultEdges);
+  const [quads, setQuads] = useState(initData?.quads || Constants.defaultQuads);
   const [lines, setLines] = useState(initData?.lines || Constants.defaultLines);
   const [texts, setTexts] = useState(initData?.texts || Constants.defaultTexts);
   const [faceTypes, setFaceTypes] = useState(initData?.faceTypes || Constants.defaultFaceTypes);
@@ -44,7 +45,7 @@ export default function App() {
   const [snapLine, setSnapLine] = useState(null);
   const [hoveredTarget, setHoveredTarget] = useState({ id: null, type: null });
 
-  const [lengthModalInfo, setLengthModalInfo] = useState({ isOpen: false, edgeId: null, initialValue: '', x: 0, y: 0 });
+  const [lengthModalInfo, setLengthModalInfo] = useState({ isOpen: false, edgeId: null, targetType: 'edge', initialValue: '', x: 0, y: 0 });
   const [faceModalInfo, setFaceModalInfo] = useState({ isOpen: false, faceId: null, x: 0, y: 0 });
   const [textModalInfo, setTextModalInfo] = useState({ isOpen: false, textId: null, initialText: '', x: 0, y: 0, logicalX: 0, logicalY: 0 });
   const [printModalOpen, setPrintModalOpen] = useState(false);
@@ -54,7 +55,7 @@ export default function App() {
 
   const [shouldSaveHistory, setShouldSaveHistory] = useState(false);
 
-  const faces = useMemo(() => Geometry.computeFaces(nodes, edges, fractionDigits), [nodes, edges, fractionDigits]);
+  const faces = useMemo(() => Geometry.computeFaces(nodes, edges, fractionDigits, quads), [nodes, edges, fractionDigits, quads]);
   const facesWithNumbers = useMemo(() => Geometry.computeFacesWithNumbers(faces, faceTypes), [faces, faceTypes]);
   const totalArea = useMemo(() => {
     return faces.filter(f => f.status === 'valid').reduce((sum, f) => {
@@ -63,19 +64,20 @@ export default function App() {
     }, 0);
   }, [faces, faceDeductions]);
 
-  const currentState = useMemo(() => ({ nodes, edges, lines, texts, faceTypes, faceDeductions, slopeTypes, fractionDigits, attributes, facesWithNumbers, totalArea }), [nodes, edges, lines, texts, faceTypes, faceDeductions, slopeTypes, fractionDigits, attributes, facesWithNumbers, totalArea]);
+  const currentState = useMemo(() => ({ nodes, edges, quads, lines, texts, faceTypes, faceDeductions, slopeTypes, fractionDigits, attributes, facesWithNumbers, totalArea }), [nodes, edges, quads, lines, texts, faceTypes, faceDeductions, slopeTypes, fractionDigits, attributes, facesWithNumbers, totalArea]);
 
   const svgRef = useRef(null);
   const fileInputRef = useRef(null);
 
   useEffect(() => { document.documentElement.lang = 'ja'; }, []);
-  useEffect(() => { localStorage.setItem('sansha_draw_data', JSON.stringify({ nodes, edges, lines, texts, faceTypes, faceDeductions, slopeTypes, fractionDigits, attributes })); }, [nodes, edges, lines, texts, faceTypes, faceDeductions, slopeTypes, fractionDigits, attributes]);
+  useEffect(() => { localStorage.setItem('sansha_draw_data', JSON.stringify({ nodes, edges, quads, lines, texts, faceTypes, faceDeductions, slopeTypes, fractionDigits, attributes })); }, [nodes, edges, quads, lines, texts, faceTypes, faceDeductions, slopeTypes, fractionDigits, attributes]);
 
   const { camera, setCamera, handleFitToView, handleWheel } = useCamera(svgRef, { x: 0, y: 0, zoom: 1 });
 
   const updateState = useCallback((newState) => {
     if (newState.nodes) setNodes(newState.nodes);
     if (newState.edges) setEdges(newState.edges);
+    if (newState.quads !== undefined) setQuads(newState.quads);
     if (newState.lines) setLines(newState.lines);
     if (newState.texts) setTexts(newState.texts);
     if (newState.faceTypes) setFaceTypes(newState.faceTypes);
@@ -92,7 +94,7 @@ export default function App() {
   }, []);
 
   const cancelDraw = useCallback(() => {
-    if (dragState.type?.startsWith('draw_triangle') || dragState.type?.startsWith('draw_line_')) {
+    if (dragState.type?.startsWith('draw_triangle') || dragState.type?.startsWith('draw_rect') || dragState.type?.startsWith('draw_trap') || dragState.type?.startsWith('draw_line_')) {
       if ((dragState.type === 'draw_line_active' || dragState.type === 'draw_line_continue_down') && dragState.activeLinePoints && dragState.activeLinePoints.length >= 2) {
         setLines(prev => [...prev, { id: Constants.generateId(), points: dragState.activeLinePoints, color: '#64748b', strokeWidth: 2, strokeDasharray: 'none', isCurve: dragState.isCurveMode }]);
         setShouldSaveHistory(true);
@@ -103,7 +105,7 @@ export default function App() {
 
   const tryCloseModals = useCallback((e, tType) => {
     let closed = false;
-    if (lengthModalInfo.isOpen && tType !== 'edge_text') { setLengthModalInfo(p => ({ ...p, isOpen: false })); closed = true; }
+    if (lengthModalInfo.isOpen && tType !== 'edge_text' && tType !== 'trapezoid_height') { setLengthModalInfo(p => ({ ...p, isOpen: false })); closed = true; }
     if (faceModalInfo.isOpen && tType !== 'face' && !e.target.closest('.face-modal-content')) { setFaceModalInfo(p => ({ ...p, isOpen: false })); closed = true; }
     if (textModalInfo.isOpen && tType !== 'text') { setTextModalInfo(p => ({ ...p, isOpen: false })); closed = true; }
     if (closed) setHoveredTarget({ id: null, type: null });
@@ -123,14 +125,39 @@ export default function App() {
 
   const executeDelete = useCallback((idsToDelete = selectedIds) => {
     if (idsToDelete.size === 0) return;
-    let currentNodes = [...nodes], currentEdges = [...edges], currentLines = [...lines], currentTexts = [...texts], currentFaceTypes = { ...faceTypes }, currentFaceDeductions = { ...faceDeductions };
+    let currentNodes = [...nodes], currentEdges = [...edges], currentQuads = [...quads], currentLines = [...lines], currentTexts = [...texts], currentFaceTypes = { ...faceTypes }, currentFaceDeductions = { ...faceDeductions };
+
+    const quadUsesEdge = (quad, edge) => {
+      const [n0, n1, n2, n3] = quad.nodeIds;
+      const pairs = [[n0, n1], [n1, n2], [n2, n3], [n3, n0]];
+      return pairs.some(([a, b]) => (edge.source === a && edge.target === b) || (edge.source === b && edge.target === a));
+    };
 
     idsToDelete.forEach(targetId => {
       if (currentNodes.find(n => n.id === targetId)) {
         currentNodes = currentNodes.filter(n => n.id !== targetId);
         currentEdges = currentEdges.filter(edge => edge.source !== targetId && edge.target !== targetId);
+        currentQuads = currentQuads.filter(q => {
+          if (q.nodeIds.includes(targetId)) {
+            delete currentFaceTypes[q.id];
+            delete currentFaceDeductions[q.id];
+            return false;
+          }
+          return true;
+        });
       } else if (currentEdges.find(e => e.id === targetId)) {
+        const deletedEdge = currentEdges.find(e => e.id === targetId);
         currentEdges = currentEdges.filter(edge => edge.id !== targetId);
+        if (deletedEdge) {
+          currentQuads = currentQuads.filter(q => {
+            if (quadUsesEdge(q, deletedEdge)) {
+              delete currentFaceTypes[q.id];
+              delete currentFaceDeductions[q.id];
+              return false;
+            }
+            return true;
+          });
+        }
       } else if (currentLines.find(l => l.id === targetId)) {
         currentLines = currentLines.filter(l => l.id !== targetId);
       } else if (currentTexts.find(t => t.id === targetId)) {
@@ -141,23 +168,38 @@ export default function App() {
           const otherFaces = faces.filter(f => f.id !== targetId && !idsToDelete.has(f.id));
           const edgesToRemove = face.edges.filter(edge => !otherFaces.some(of => of.edges.some(e => e && e.id === edge.id))).map(e => e.id);
           currentEdges = currentEdges.filter(e => !edgesToRemove.includes(e.id));
+          if (face.shapeType !== 'triangle') {
+            currentQuads = currentQuads.filter(q => q.id !== targetId);
+          }
           delete currentFaceTypes[targetId];
           delete currentFaceDeductions[targetId];
         }
       }
     });
 
+    const nodeIdSet = new Set(currentNodes.map(n => n.id));
+    const hasEdgeBetween = (a, b) => currentEdges.some(e => (e.source === a && e.target === b) || (e.source === b && e.target === a));
+    currentQuads = currentQuads.filter(q => {
+      const [n0, n1, n2, n3] = q.nodeIds;
+      const valid = q.nodeIds.every(id => nodeIdSet.has(id)) && hasEdgeBetween(n0, n1) && hasEdgeBetween(n1, n2) && hasEdgeBetween(n2, n3) && hasEdgeBetween(n3, n0);
+      if (!valid) {
+        delete currentFaceTypes[q.id];
+        delete currentFaceDeductions[q.id];
+      }
+      return valid;
+    });
+
     const activeNodeIds = new Set();
     currentEdges.forEach(e => { activeNodeIds.add(e.source); activeNodeIds.add(e.target); });
     currentNodes = currentNodes.filter(n => activeNodeIds.has(n.id) || nodes.some(on => on.id === n.id && !edges.some(e => e.source === n.id || e.target === n.id)));
 
-    setNodes(currentNodes); setEdges(currentEdges); setLines(currentLines); setTexts(currentTexts); setFaceTypes(currentFaceTypes); setFaceDeductions(currentFaceDeductions);
+    setNodes(currentNodes); setEdges(currentEdges); setQuads(currentQuads); setLines(currentLines); setTexts(currentTexts); setFaceTypes(currentFaceTypes); setFaceDeductions(currentFaceDeductions);
     
     if (idsToDelete === selectedIds) setSelectedIds(new Set());
     else { const newSelected = new Set(selectedIds); idsToDelete.forEach(id => newSelected.delete(id)); setSelectedIds(newSelected); }
     
     closeModalsAndReset(); setShouldSaveHistory(true);
-  }, [selectedIds, nodes, edges, lines, texts, faceTypes, faceDeductions, faces, closeModalsAndReset]);
+  }, [selectedIds, nodes, edges, quads, lines, texts, faceTypes, faceDeductions, faces, closeModalsAndReset]);
 
   const { history, historyStep, setHistory, setHistoryStep, undo, redo } = useHistory(
     currentState, updateState, cancelDraw, closeModalsAndReset, shouldSaveHistory, setShouldSaveHistory
@@ -168,7 +210,7 @@ export default function App() {
   });
 
   const { handlePointerDown, handlePointerMove, handlePointerUp, getHintText } = usePointerEvents({
-    camera, setCamera, dragState, setDragState, nodes, setNodes, edges, setEdges, lines, setLines, texts, setTexts,
+    camera, setCamera, dragState, setDragState, nodes, setNodes, edges, setEdges, quads, setQuads, lines, setLines, texts, setTexts,
     faces, selectedIds, setSelectedIds, currentMode, svgRef, setShouldSaveHistory, executeDelete, tryCloseModals,
     setLengthModalInfo, setFaceModalInfo, setTextModalInfo, snapLine, setSnapLine, hoveredTarget, setHoveredTarget, abortCurrentOperation
   });
@@ -194,15 +236,49 @@ export default function App() {
   }, [selectedIds, dragState, lengthModalInfo.isOpen, history, historyStep, faceModalInfo.isOpen, textModalInfo.isOpen, undo, redo, closeModalsAndReset, abortCurrentOperation, executeDelete, printModalOpen, exportModalOpen, clearModalOpen]);
 
   const handleClearAll = useCallback(() => {
-    setNodes([]); setEdges([]); setLines([]); setTexts([]); setFaceTypes({}); setFaceDeductions({}); setAttributes(Constants.defaultAttributes);
+    setNodes([]); setEdges([]); setQuads([]); setLines([]); setTexts([]); setFaceTypes({}); setFaceDeductions({}); setAttributes(Constants.defaultAttributes);
     setShouldSaveHistory(true); setClearModalOpen(false); setDragState(Constants.initialDragState);
     setSelectedIds(new Set()); setHoveredTarget({ id: null, type: null }); setCamera({ x: 0, y: 0, zoom: 1 });
   }, []);
 
   const updateEdgeLength = useCallback((id, newLengthStr) => {
     const val = parseFloat(newLengthStr);
-    setEdges(prev => prev.map(e => e.id === id ? { ...e, length: isNaN(val) ? null : val } : e));
-  }, []);
+    const parsedVal = isNaN(val) ? null : val;
+    setEdges(prev => {
+      const nextEdges = prev.map(e => (e.id === id ? { ...e, length: parsedVal } : { ...e }));
+      const rectQuads = quads.filter(q => q.shapeType === 'rectangle');
+      if (rectQuads.length === 0) return nextEdges;
+
+      const findEdge = (a, b) => nextEdges.find(e => (e.source === a && e.target === b) || (e.source === b && e.target === a));
+      const syncedIds = new Set([id]);
+      let changed = true;
+      let guard = 0;
+      while (changed && guard < 20) {
+        changed = false;
+        guard++;
+        rectQuads.forEach(q => {
+          const [n0, n1, n2, n3] = q.nodeIds;
+          const pairs = [
+            [findEdge(n0, n1), findEdge(n2, n3)],
+            [findEdge(n1, n2), findEdge(n3, n0)]
+          ];
+          pairs.forEach(([ea, eb]) => {
+            if (!ea || !eb) return;
+            if (syncedIds.has(ea.id) && !syncedIds.has(eb.id)) {
+              eb.length = ea.length;
+              syncedIds.add(eb.id);
+              changed = true;
+            } else if (syncedIds.has(eb.id) && !syncedIds.has(ea.id)) {
+              ea.length = eb.length;
+              syncedIds.add(ea.id);
+              changed = true;
+            }
+          });
+        });
+      }
+      return nextEdges;
+    });
+  }, [quads]);
 
   const applyLengthToNode = useCallback((edgeId, newLengthValStr) => {
     const val = parseFloat(newLengthValStr);
@@ -214,25 +290,81 @@ export default function App() {
       const newPxLen = val * 20, currentPxLen = Math.hypot(n2.x - n1.x, n2.y - n1.y);
       if (currentPxLen > 0) {
         const n1FacesCount = faces.filter(f => f.nodes.some(n => n.id === n1.id)).length, n2FacesCount = faces.filter(f => f.nodes.some(n => n.id === n2.id)).length;
-        let movingNodeId = n2.id, fixedNodeId = n1.id;
-        if (n1FacesCount < n2FacesCount) { movingNodeId = n1.id; fixedNodeId = n2.id; }
+        let movingNodeId = n2.id;
+        if (n1FacesCount < n2FacesCount) { movingNodeId = n1.id; }
         else if (n1FacesCount === n2FacesCount) {
           const n1EdgesCount = edges.filter(e => e.source === n1.id || e.target === n1.id).length, n2EdgesCount = edges.filter(e => e.source === n2.id || e.target === n2.id).length;
-          if (n1EdgesCount < n2EdgesCount) { movingNodeId = n1.id; fixedNodeId = n2.id; }
+          if (n1EdgesCount < n2EdgesCount) { movingNodeId = n1.id; }
         }
         const fixedNode = movingNodeId === n2.id ? n1 : n2, movingNode = movingNodeId === n2.id ? n2 : n1;
         const dx = movingNode.x - fixedNode.x, dy = movingNode.y - fixedNode.y;
-        setNodes(prev => prev.map(n => n.id === movingNodeId ? { ...n, x: fixedNode.x + (dx / currentPxLen) * newPxLen, y: fixedNode.y + (dy / currentPxLen) * newPxLen } : n));
+        const shiftX = (dx / currentPxLen) * newPxLen - dx;
+        const shiftY = (dy / currentPxLen) * newPxLen - dy;
+
+        const moveNodeIds = new Set([movingNodeId]);
+        quads.filter(q => q.shapeType === 'rectangle').forEach(q => {
+          const [q0, q1, q2, q3] = q.nodeIds;
+          const perim = [[q0, q1], [q1, q2], [q2, q3], [q3, q0]];
+          const idx = perim.findIndex(([a, b]) => (a === edge.source && b === edge.target) || (b === edge.source && a === edge.target));
+          if (idx !== -1) {
+            const [a, b] = perim[idx];
+            const opp = perim[(idx + 2) % 4];
+            let pairedId = null;
+            if (movingNodeId === a) pairedId = a === q.nodeIds[idx] ? opp[1] : opp[0];
+            else if (movingNodeId === b) pairedId = b === q.nodeIds[(idx + 1) % 4] ? opp[0] : opp[1];
+            if (pairedId) {
+              const constrained = faces.some(f => f.id !== q.id && f.shapeType !== 'rectangle' && f.nodes.some(n => n.id === pairedId));
+              if (!constrained) moveNodeIds.add(pairedId);
+            }
+          }
+        });
+
+        setNodes(prev => prev.map(n => moveNodeIds.has(n.id) ? { ...n, x: n.x + shiftX, y: n.y + shiftY } : n));
       }
     }
-  }, [edges, nodes, faces]);
+  }, [edges, nodes, faces, quads]);
 
-  const handleConfirmLength = useCallback((edgeId, valStr, shouldApply) => {
+  const updateTrapezoidHeight = useCallback((quadId, newHeightStr) => {
+    const val = parseFloat(newHeightStr);
+    setQuads(prev => prev.map(q => q.id === quadId ? { ...q, height: isNaN(val) ? null : val } : q));
+  }, []);
+
+  const applyTrapezoidHeightToNodes = useCallback((quadId, newHeightValStr) => {
+    const val = parseFloat(newHeightValStr);
+    if (isNaN(val) || val <= 0) return;
+    const face = faces.find(f => f.id === quadId && f.shapeType === 'trapezoid');
+    if (!face) return;
+    const geom = Geometry.getTrapezoidHeightGeometry(face.nodes);
+    if (!geom) return;
+    const newPxHeight = val * 20;
+    const delta = newPxHeight - geom.pixelHeight;
+    if (Math.abs(delta) < 1e-6) return;
+
+    const topIds = [face.nodes[0].id, face.nodes[1].id];
+    const bottomIds = [face.nodes[2].id, face.nodes[3].id];
+    const topAdjCount = faces.filter(f => f.id !== quadId && f.nodes.some(n => topIds.includes(n.id))).length;
+    const bottomAdjCount = faces.filter(f => f.id !== quadId && f.nodes.some(n => bottomIds.includes(n.id))).length;
+
+    const moveTop = topAdjCount < bottomAdjCount;
+    const idsToMove = new Set(moveTop ? topIds : bottomIds);
+    const sign = moveTop ? -1 : 1;
+    const shiftX = geom.px * delta * sign;
+    const shiftY = geom.py * delta * sign;
+
+    setNodes(prev => prev.map(n => idsToMove.has(n.id) ? { ...n, x: n.x + shiftX, y: n.y + shiftY } : n));
+  }, [faces]);
+
+  const handleConfirmLength = useCallback((targetId, valStr, shouldApply, targetType = 'edge') => {
     setDefaultApplyLength(shouldApply);
-    if (shouldApply) applyLengthToNode(edgeId, valStr);
-    updateEdgeLength(edgeId, valStr);
+    if (targetType === 'trapezoid_height') {
+      if (shouldApply) applyTrapezoidHeightToNodes(targetId, valStr);
+      updateTrapezoidHeight(targetId, valStr);
+    } else {
+      if (shouldApply) applyLengthToNode(targetId, valStr);
+      updateEdgeLength(targetId, valStr);
+    }
     closeModalsAndReset(); setSelectedIds(new Set()); setShouldSaveHistory(true);
-  }, [applyLengthToNode, updateEdgeLength, closeModalsAndReset]);
+  }, [applyLengthToNode, updateEdgeLength, applyTrapezoidHeightToNodes, updateTrapezoidHeight, closeModalsAndReset]);
 
   const handleConfirmText = useCallback((textId, textValue, logicalX, logicalY) => {
     if (!textValue.trim()) {
@@ -269,7 +401,7 @@ export default function App() {
             <AnnotationsLayer lines={lines} texts={texts} camera={camera} hoveredTarget={hoveredTarget} selectedIds={selectedIds} dragState={dragState} setHoveredTarget={setHoveredTarget} />
             <SelectionUILayer selectedIds={selectedIds} currentMode={currentMode} nodes={nodes} lines={lines} texts={texts} edges={edges} faces={faces} camera={camera} />
             <GuidesLayer dragState={dragState} snapLine={snapLine} hoveredTarget={hoveredTarget} nodes={nodes} edges={edges} camera={camera} />
-            {(currentMode === 'polygon' || currentMode === 'select') && <NodesLayer nodes={nodes} camera={camera} hoveredTarget={hoveredTarget} selectedIds={selectedIds} dragState={dragState} setHoveredTarget={setHoveredTarget} />}
+            {(currentMode === 'polygon' || currentMode === 'rectangle' || currentMode === 'trapezoid' || currentMode === 'select') && <NodesLayer nodes={nodes} camera={camera} hoveredTarget={hoveredTarget} selectedIds={selectedIds} dragState={dragState} setHoveredTarget={setHoveredTarget} />}
           </g>
         </svg>
 
@@ -283,7 +415,7 @@ export default function App() {
         <ClearModal isOpen={clearModalOpen} onClose={() => setClearModalOpen(false)} onConfirm={handleClearAll} />
       </div>
 
-      <PropertyPanel selectedIds={selectedIds} faces={facesWithNumbers} edges={edges} nodes={nodes} lines={lines} texts={texts} faceTypes={faceTypes} faceDeductions={faceDeductions} slopeTypes={slopeTypes} totalArea={totalArea} attributes={attributes} setFaceTypes={setFaceTypes} setFaceDeductions={setFaceDeductions} setShouldSaveHistory={setShouldSaveHistory} updateEdgeLength={updateEdgeLength} applyLengthToNode={applyLengthToNode} setSlopeTypes={setSlopeTypes} fractionDigits={fractionDigits} setFractionDigits={setFractionDigits} setLines={setLines} setTexts={setTexts} setAttributes={setAttributes} />
+      <PropertyPanel selectedIds={selectedIds} faces={facesWithNumbers} edges={edges} nodes={nodes} lines={lines} texts={texts} faceTypes={faceTypes} faceDeductions={faceDeductions} slopeTypes={slopeTypes} totalArea={totalArea} attributes={attributes} setFaceTypes={setFaceTypes} setFaceDeductions={setFaceDeductions} setShouldSaveHistory={setShouldSaveHistory} updateEdgeLength={updateEdgeLength} applyLengthToNode={applyLengthToNode} updateTrapezoidHeight={updateTrapezoidHeight} applyTrapezoidHeightToNodes={applyTrapezoidHeightToNodes} setSlopeTypes={setSlopeTypes} fractionDigits={fractionDigits} setFractionDigits={setFractionDigits} setLines={setLines} setTexts={setTexts} setAttributes={setAttributes} />
       
       {isDraggingOver && (
         <div className="absolute inset-0 z-[200] bg-blue-500/20 backdrop-blur-sm flex items-center justify-center border-4 border-blue-500 border-dashed m-4 rounded-2xl pointer-events-none transition-all duration-200"><div className="bg-white p-8 rounded-2xl shadow-2xl flex flex-col items-center gap-4 animate-in zoom-in duration-200"><Icons.IconUpload size={48} className="text-blue-500 animate-bounce" /><p className="text-xl font-bold text-slate-700">JSONファイルをドロップして読み込み</p></div></div>
