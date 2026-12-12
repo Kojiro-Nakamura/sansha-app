@@ -10,6 +10,7 @@ import { LengthModal } from './components/modals/LengthModal.jsx';
 import { TextModal } from './components/modals/TextModal.jsx';
 import { FaceModal } from './components/modals/FaceModal.jsx';
 import { PrintModal } from './components/modals/PrintModal.jsx';
+import { DxfExportModal } from './components/modals/DxfExportModal.jsx';
 import { ExportModal } from './components/modals/ExportModal.jsx';
 import { ClearModal } from './components/modals/ClearModal.jsx';
 import { FacesLayer } from './components/layers/FacesLayer.jsx';
@@ -50,6 +51,7 @@ export default function App() {
   const [faceModalInfo, setFaceModalInfo] = useState({ isOpen: false, faceId: null, x: 0, y: 0 });
   const [textModalInfo, setTextModalInfo] = useState({ isOpen: false, textId: null, initialText: '', x: 0, y: 0, logicalX: 0, logicalY: 0 });
   const [printModalOpen, setPrintModalOpen] = useState(false);
+  const [dxfModalOpen, setDxfModalOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [clearModalOpen, setClearModalOpen] = useState(false);
   const [defaultApplyLength, setDefaultApplyLength] = useState(false);
@@ -91,7 +93,7 @@ export default function App() {
 
   const closeModalsAndReset = useCallback(() => {
     setLengthModalInfo(p => ({ ...p, isOpen: false })); setFaceModalInfo(p => ({ ...p, isOpen: false })); setTextModalInfo(p => ({ ...p, isOpen: false }));
-    setPrintModalOpen(false); setExportModalOpen(false); setClearModalOpen(false);
+    setPrintModalOpen(false); setDxfModalOpen(false); setExportModalOpen(false); setClearModalOpen(false);
     setHoveredTarget({ id: null, type: null });
   }, []);
 
@@ -207,7 +209,7 @@ export default function App() {
     currentState, updateState, cancelDraw, closeModalsAndReset, shouldSaveHistory, setShouldSaveHistory
   );
 
-  const { isDraggingOver, handleFileLoad, handleDragOver, handleDragLeave, handleDrop, handlePrintHTML, handleExport } = useFileIO({
+  const { isDraggingOver, handleFileLoad, handleDragOver, handleDragLeave, handleDrop, handlePrintHTML, handleExportDXF, handleExport } = useFileIO({
     updateState, setHistory, setHistoryStep, setSelectedIds, handleFitToView, currentState
   });
 
@@ -224,7 +226,7 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
       if (e.key === 'Escape') {
-        if (lengthModalInfo.isOpen || faceModalInfo.isOpen || textModalInfo.isOpen || printModalOpen || exportModalOpen || clearModalOpen) {
+        if (lengthModalInfo.isOpen || faceModalInfo.isOpen || textModalInfo.isOpen || printModalOpen || dxfModalOpen || exportModalOpen || clearModalOpen) {
           closeModalsAndReset();
         }
         abortCurrentOperation();
@@ -235,7 +237,7 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedIds, dragState, lengthModalInfo.isOpen, history, historyStep, faceModalInfo.isOpen, textModalInfo.isOpen, undo, redo, closeModalsAndReset, abortCurrentOperation, executeDelete, printModalOpen, exportModalOpen, clearModalOpen]);
+  }, [selectedIds, dragState, lengthModalInfo.isOpen, history, historyStep, faceModalInfo.isOpen, textModalInfo.isOpen, undo, redo, closeModalsAndReset, abortCurrentOperation, executeDelete, printModalOpen, dxfModalOpen, exportModalOpen, clearModalOpen]);
 
   const handleClearAll = useCallback(() => {
     setNodes([]); setEdges([]); setQuads([]); setLines([]); setTexts([]); setFaceTypes({}); setFaceDeductions({}); setAttributes(Constants.defaultAttributes);
@@ -394,7 +396,7 @@ export default function App() {
 
   return (
     <div className="flex h-screen w-full bg-slate-100 font-sans text-slate-800 overflow-hidden select-none relative" onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
-      <Toolbar currentMode={currentMode} setCurrentMode={setCurrentMode} onUndo={undo} onRedo={redo} canUndo={historyStep > 0} canRedo={historyStep < history.length - 1} onDelete={() => executeDelete()} canDelete={selectedIds.size > 0} onClearClick={() => setClearModalOpen(true)} onFitToView={() => handleFitToView(nodes, lines, texts, edges, facesWithNumbers)} onPrintClick={() => setPrintModalOpen(true)} onExport={() => setExportModalOpen(true)} onImport={e => { handleFileLoad(e.target.files[0]); e.target.value = null; }} fileInputRef={fileInputRef} cancelDraw={cancelDraw} canInstall={canInstall} onInstallClick={handleInstallClick} />
+      <Toolbar currentMode={currentMode} setCurrentMode={setCurrentMode} onUndo={undo} onRedo={redo} canUndo={historyStep > 0} canRedo={historyStep < history.length - 1} onDelete={() => executeDelete()} canDelete={selectedIds.size > 0} onClearClick={() => setClearModalOpen(true)} onFitToView={() => handleFitToView(nodes, lines, texts, edges, facesWithNumbers)} onPrintClick={() => setPrintModalOpen(true)} onDxfExportClick={() => setDxfModalOpen(true)} onExport={() => setExportModalOpen(true)} onImport={e => { handleFileLoad(e.target.files[0]); e.target.value = null; }} fileInputRef={fileInputRef} cancelDraw={cancelDraw} canInstall={canInstall} onInstallClick={handleInstallClick} />
       <div className="flex-1 relative bg-[url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNDAiIGhlaWdodD0iNDAiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PGNpcmNsZSBjeD0iMjAiIGN5PSIyMCIgcj0iMSIgZmlsbD0iI2QxZDVkYiIvPjwvc3ZnPg==')]">
         <svg ref={svgRef} className={`w-full h-full touch-none ${dragState.type === 'pan' ? 'cursor-grabbing' : 'cursor-crosshair'}`} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerUp} onPointerLeave={handlePointerUp} onWheel={handleWheel} onContextMenu={e => e.preventDefault()}>
           <g id="drawing-layer" transform={`translate(${camera.x}, ${camera.y}) scale(${camera.zoom})`}>
@@ -413,6 +415,7 @@ export default function App() {
         <FaceModal info={faceModalInfo} slopeTypes={slopeTypes} faceTypes={faceTypes} faceDeductions={faceDeductions} onClose={() => { setFaceModalInfo(p => ({ ...p, isOpen: false })); setHoveredTarget({ id: null, type: null }); setSelectedIds(new Set()); }} onSelect={handleSelectFaceType} onAdd={handleAddFaceType} onToggleDeduction={(faceId, isDeduct) => { setFaceDeductions(prev => ({ ...prev, [faceId]: isDeduct })); setShouldSaveHistory(true); }} />
         <TextModal info={textModalInfo} onClose={() => { setTextModalInfo(p => ({ ...p, isOpen: false })); setHoveredTarget({ id: null, type: null }); setSelectedIds(new Set()); }} onConfirm={handleConfirmText} />
         <PrintModal isOpen={printModalOpen} onClose={() => setPrintModalOpen(false)} onPrint={(options) => handlePrintHTML(options, setPrintModalOpen)} />
+        <DxfExportModal isOpen={dxfModalOpen} onClose={() => setDxfModalOpen(false)} onConfirm={(options) => handleExportDXF(options, setDxfModalOpen)} />
         <ExportModal isOpen={exportModalOpen} onClose={() => setExportModalOpen(false)} onConfirm={(name) => handleExport(name, setExportModalOpen)} />
         <ClearModal isOpen={clearModalOpen} onClose={() => setClearModalOpen(false)} onConfirm={handleClearAll} />
       </div>

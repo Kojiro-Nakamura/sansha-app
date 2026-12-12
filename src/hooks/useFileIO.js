@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
 import { migrateData } from '../utils/migration.js';
 import { exportToHTML } from '../utils/export.js';
+import { exportToDXF } from '../utils/dxfExport.js';
 import * as Geometry from '../utils/geometry.js';
 
 export function useFileIO({
@@ -57,6 +58,11 @@ export function useFileIO({
     exportToHTML(printOptions, currentState);
   }, [currentState]);
 
+  const handleExportDXF = useCallback((dxfOptions, dxfModalSetOpen) => {
+    dxfModalSetOpen(false);
+    exportToDXF(dxfOptions, currentState);
+  }, [currentState]);
+
   const handleExport = useCallback((fileName, exportModalSetOpen) => {
     exportModalSetOpen(false);
     if (!fileName || !fileName.trim()) return;
@@ -67,5 +73,5 @@ export function useFileIO({
     const a = document.createElement('a'); a.href = url; a.download = finalFileName; a.click(); URL.revokeObjectURL(url);
   }, [currentState]);
 
-  return { isDraggingOver, handleFileLoad, handleDragOver, handleDragLeave, handleDrop, handlePrintHTML, handleExport };
+  return { isDraggingOver, handleFileLoad, handleDragOver, handleDragLeave, handleDrop, handlePrintHTML, handleExportDXF, handleExport };
 }
